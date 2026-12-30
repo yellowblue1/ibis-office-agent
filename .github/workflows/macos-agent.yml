@@ -1,0 +1,53 @@
+name: ibis-agent for macOS (aarch64)
+
+# The command a developer's Mac edits a file nobody has open with (`ibis-agent`), zipped at the path it has in the
+# Linux zips (usr/bin/ibis-agent), so what runs it takes either. The app itself is not built here. Built on push to its branch, as the Linux app is.
+on:
+  push:
+    branches: [agent]
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      # What is distributed is built this way on Linux too (scripts/dist-profile.sh).
+      CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      ASSET: ibis-agent-macos-aarch64.zip
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: rustc -vV && cargo -V
+
+      - name: Test
+        run: cargo test --locked -p ibis-agent
+
+      - name: Build
+        run: cargo build --release --locked -p ibis-agent
+
+      - name: Check and zip
+        run: |
+          bin=target/release/ibis-agent
+          file "$bin" | grep -q 'arm64'
+          codesign --verify --strict --verbose=2 "$bin"
+          # Nothing but what macOS itself has may be linked.
+          if otool -L "$bin" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/Library/)'; then exit 1; fi
+          mkdir -p dist/usr/bin dist/usr/share/doc/ibisOffice
+          cp "$bin" dist/usr/bin/ibis-agent
+          cp LICENSE COMMERCIAL-LICENSE.md NOTICE dist/usr/share/doc/ibisOffice/
+          (cd dist && zip -qry "../$ASSET" usr)
+          shasum -a 256 "$ASSET" "$bin"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ibis-agent-macos-aarch64
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
